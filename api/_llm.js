@@ -1,40 +1,41 @@
-// LLM provider abstraction. Default = Google Gemini free tier (server-side key,
-// per the free-tier-always rule for Jarvis bots). Swap providers by editing ONLY
-// this file -- the rest of the app calls callLLM() and never knows the provider.
+// LLM layer -- now routed through WARDENCLYFFE, the JARVIS Mind Network's Layer-6
+// hybrid escalation router. Same callLLM() interface the rest of the app uses;
+// underneath, it classifies query complexity at zero cost, starts on the cheapest
+// adequate provider, and escalates across up to 13 providers on quality failure.
+// With only free-tier keys present it stays free-tier by construction.
+//
+// This is the first physical wire between jarvis-pwa (the new own-client agent
+// shell) and the existing stack (Wardenclyffe L6 -> ... -> Proof of Mind L1).
+// Source module: vibeswap/jarvis-bot/src/llm-provider.js (v3.1, production),
+// copied verbatim to lib/wardenclyffe/ with a minimal config shim + persona stub.
+import { llmChat, initProvider } from "../lib/wardenclyffe/llm-provider.js";
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+let inited = false;
+function ensureInit() {
+  if (inited) return;
+  initProvider(); // sets up the primary provider + pool from env keys, once per warm instance
+  inited = true;
+}
 
 export async function callLLM({ system, history, userMessage }) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY is not set");
+  ensureInit();
 
-  const contents = [
+  // Anthropic Messages format -- the shape llmChat() normalizes every provider to.
+  const messages = [
     ...history.map((h) => ({
-      role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: h.content }],
+      role: h.role === "assistant" ? "assistant" : "user",
+      content: h.content,
     })),
-    { role: "user", parts: [{ text: userMessage }] },
+    { role: "user", content: userMessage },
   ];
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: system }] },
-        contents,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 1024 },
-      }),
-    }
-  );
+  const response = await llmChat({ system, messages, max_tokens: 1024 });
 
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(`LLM error ${res.status}: ${t.slice(0, 300)}`);
-  }
-  const data = await res.json();
-  const text =
-    data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") || "";
-  return text.trim() || "Sorry, I didn't catch that. Try again?";
+  const text = (response?.content || [])
+    .filter((b) => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+
+  return text || "Sorry, I didn't catch that. Try again?";
 }
