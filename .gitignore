@@ -6,3 +6,6 @@ dev-dist/
 .env.*.local
 .vercel
 *.log
+
+.vercel
+.env*
